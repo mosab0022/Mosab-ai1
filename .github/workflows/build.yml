@@ -1,0 +1,50 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: unzip -q mosab-ai-cloud-fixed.zip -d proj
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install NDK and CMake
+        run: sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Clone llama.cpp
+        working-directory: proj
+        run: git clone --depth 1 https://github.com/ggml-org/llama.cpp app/src/main/cpp/llama.cpp
+      - name: Build native library
+        working-directory: proj
+        run: |
+          NDK=$ANDROID_HOME/ndk/27.2.12479018
+          CM=$ANDROID_HOME/cmake/3.22.1/bin/cmake
+          $CM -S app/src/main/cpp -B build-llama \
+            -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+          $CM --build build-llama --target mosab_llama -j$(nproc)
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cp build-llama/libmosab_llama.so app/src/main/jniLibs/arm64-v8a/
+      - name: Create debug keystore
+        working-directory: proj
+        run: |
+          keytool -genkeypair -keystore debug.keystore -storepass android \
+            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Build APK
+        working-directory: proj
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MOSAB-AI-apk
+          path: proj/app/build/outputs/apk/debug/app-debug.apk
